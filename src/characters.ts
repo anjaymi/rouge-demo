@@ -3,7 +3,7 @@ import type { CharacterPreset, StarterBuffId } from "./types";
 export const CHARACTERS: CharacterPreset[] = [
   {
     id: "gunner",
-    displayName: "Gunner",
+    displayName: "Knight",
     baseColor: "#6cb9ff",
     description:
       "Balanced fighter. Single-shot pistol. Solid HP, fair speed.",
@@ -13,10 +13,11 @@ export const CHARACTERS: CharacterPreset[] = [
     baseRadius: 14,
     baseRegen: 0,
     pickupRange: 90,
+    spriteKey: "gunner",
   },
   {
     id: "tank",
-    displayName: "Tank",
+    displayName: "Warlord",
     baseColor: "#ffb05a",
     description:
       "Big and tough. Slow heavy shotgun bursts. Passive regen 0.5/s.",
@@ -26,10 +27,11 @@ export const CHARACTERS: CharacterPreset[] = [
     baseRadius: 18,
     baseRegen: 0.5,
     pickupRange: 80,
+    spriteKey: "tank",
   },
   {
     id: "scout",
-    displayName: "Scout",
+    displayName: "Ranger",
     baseColor: "#7be0a8",
     description:
       "Glass-cannon. Triple-burst SMG, very fast, fragile, long magnet range.",
@@ -39,10 +41,11 @@ export const CHARACTERS: CharacterPreset[] = [
     baseRadius: 12,
     baseRegen: 0,
     pickupRange: 120,
+    spriteKey: "scout",
   },
   {
     id: "mage",
-    displayName: "Mage",
+    displayName: "Wizard",
     baseColor: "#cf8bff",
     description:
       "Slow piercing arcane bolt. Hits hard, punches through crowds.",
@@ -52,6 +55,7 @@ export const CHARACTERS: CharacterPreset[] = [
     baseRadius: 14,
     baseRegen: 0,
     pickupRange: 90,
+    spriteKey: "mage",
   },
 ];
 

@@ -7,6 +7,7 @@ import type { PlayerConfig, StarterBuffId } from "./types";
 import { CHARACTERS, PRESET_COLORS, STARTER_BUFFS } from "./characters";
 import { loadConfig, loadHighScores, saveConfig } from "./storage";
 import { POWERUPS } from "./powerups";
+import { spriteUrl } from "./sprites";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const ctx = canvas.getContext("2d")!;
@@ -194,9 +195,12 @@ function renderCharacterSelect(): void {
     CHARACTERS.find((c) => c.id === currentConfig.characterId) ?? CHARACTERS[0]!;
   const cards = CHARACTERS.map((c) => {
     const sel = c.id === selectedChar.id;
+    const url = spriteUrl(c.spriteKey);
     return `
       <button class="char-card${sel ? " selected" : ""}" data-id="${c.id}" style="--char-color:${c.baseColor}">
-        <div class="char-portrait" style="background:${c.baseColor}"></div>
+        <div class="char-portrait" style="--char-color:${c.baseColor}">
+          <img class="char-sprite" src="${url}" alt="${esc(c.displayName)}" draggable="false" />
+        </div>
         <div class="char-name">${esc(c.displayName)}</div>
         <div class="char-stats">HP ${c.baseHp} · Spd ${c.baseSpeed}</div>
         <div class="char-desc">${esc(c.description)}</div>

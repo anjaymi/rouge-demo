@@ -11,7 +11,22 @@ import type {
   Vec2,
   XpOrb,
 } from "./types";
+import type { SpriteKey } from "./sprites";
 import { WEAPON_BASES } from "./weapons";
+
+const ENEMY_SPRITE: Record<EnemyKind, SpriteKey> = {
+  grunt: "enemy_grunt",
+  swift: "enemy_swift",
+  tank: "enemy_tank",
+  shooter: "enemy_shooter",
+  exploder: "enemy_exploder",
+  summoner: "enemy_summoner",
+  boss: "enemy_boss",
+};
+
+export function enemySpriteKey(kind: EnemyKind): SpriteKey {
+  return ENEMY_SPRITE[kind];
+}
 
 let nextId = 1;
 export function newId(): number {

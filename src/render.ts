@@ -2,6 +2,9 @@ import type { Game } from "./game";
 import { POWERUPS } from "./powerups";
 import { getCharacter } from "./characters";
 import { TAU } from "./math";
+import { getSprite } from "./sprites";
+import { enemySpriteKey } from "./entities";
+import type { Enemy, Player } from "./types";
 
 export class Renderer {
   constructor(private ctx: CanvasRenderingContext2D) {}
@@ -10,6 +13,8 @@ export class Renderer {
     const ctx = this.ctx;
     const { worldWidth: W, worldHeight: H } = g;
     ctx.save();
+    // Sprites are 16x16 pixel art; keep them crisp.
+    ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = "#0a0e1c";
     ctx.fillRect(0, 0, W, H);
 
@@ -61,16 +66,7 @@ export class Renderer {
         ctx.arc(e.pos.x, e.pos.y, e.radius + 6, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.fillStyle = flash ? "#ffffff" : e.color;
-      ctx.beginPath();
-      ctx.arc(e.pos.x, e.pos.y, e.radius, 0, Math.PI * 2);
-      ctx.fill();
-      // small ring outline
-      ctx.lineWidth = e.elite ? 3 : 2;
-      ctx.strokeStyle = e.elite ? "#fff7c0" : "rgba(0,0,0,0.35)";
-      ctx.beginPath();
-      ctx.arc(e.pos.x, e.pos.y, e.radius, 0, Math.PI * 2);
-      ctx.stroke();
+      this.drawEnemySprite(e, flash);
 
       // exploder fuse ring
       if (e.enemyKind === "exploder" && e.fuseTime !== undefined) {
@@ -168,14 +164,7 @@ export class Renderer {
         ctx.stroke();
       }
 
-      ctx.save();
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = 14;
-      ctx.fillStyle = iFlash ? "#ffffff" : p.color;
-      ctx.beginPath();
-      ctx.arc(p.pos.x, p.pos.y, p.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      this.drawPlayerSprite(p, iFlash);
 
       // facing dot toward velocity direction
       const vx = p.vel.x;
@@ -183,8 +172,8 @@ export class Renderer {
       const vl = Math.hypot(vx, vy);
       if (vl > 0.0001) {
         const ang = Math.atan2(vy, vx);
-        const ex = p.pos.x + Math.cos(ang) * (p.radius + 4);
-        const ey = p.pos.y + Math.sin(ang) * (p.radius + 4);
+        const ex = p.pos.x + Math.cos(ang) * (p.radius + 6);
+        const ey = p.pos.y + Math.sin(ang) * (p.radius + 6);
         ctx.fillStyle = "#e6ecff";
         ctx.beginPath();
         ctx.arc(ex, ey, 3, 0, Math.PI * 2);
@@ -223,6 +212,69 @@ export class Renderer {
 
     this.drawHUD(g);
     ctx.restore();
+  }
+
+  private drawPlayerSprite(p: Player, iFlash: boolean): void {
+    const ctx = this.ctx;
+    const img = getSprite(getCharacter(p.characterId).spriteKey);
+    // Glow aura tinted by player.color
+    ctx.save();
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    ctx.beginPath();
+    ctx.arc(p.pos.x, p.pos.y, p.radius + 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Sprite (or fallback disc while it loads)
+    const sz = Math.max(28, Math.round((p.radius * 2 + 6) / 2) * 2);
+    const x = Math.floor(p.pos.x - sz / 2);
+    const y = Math.floor(p.pos.y - sz / 2);
+    if (img) {
+      ctx.drawImage(img, x, y, sz, sz);
+      if (iFlash) {
+        // Bright overlay during invuln blink.
+        ctx.save();
+        ctx.globalCompositeOperation = "source-atop";
+        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.fillRect(x, y, sz, sz);
+        ctx.restore();
+      }
+    } else {
+      ctx.fillStyle = iFlash ? "#ffffff" : p.color;
+      ctx.beginPath();
+      ctx.arc(p.pos.x, p.pos.y, p.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawEnemySprite(e: Enemy, flash: boolean): void {
+    const ctx = this.ctx;
+    const img = getSprite(enemySpriteKey(e.enemyKind));
+    const sz = Math.max(20, Math.round((e.radius * 2 + 4) / 2) * 2);
+    const x = Math.floor(e.pos.x - sz / 2);
+    const y = Math.floor(e.pos.y - sz / 2);
+    if (img) {
+      ctx.drawImage(img, x, y, sz, sz);
+      if (flash) {
+        ctx.save();
+        ctx.globalCompositeOperation = "source-atop";
+        ctx.fillStyle = "rgba(255,255,255,0.92)";
+        ctx.fillRect(x, y, sz, sz);
+        ctx.restore();
+      }
+    } else {
+      ctx.fillStyle = flash ? "#ffffff" : e.color;
+      ctx.beginPath();
+      ctx.arc(e.pos.x, e.pos.y, e.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = e.elite ? 3 : 2;
+      ctx.strokeStyle = e.elite ? "#fff7c0" : "rgba(0,0,0,0.35)";
+      ctx.beginPath();
+      ctx.arc(e.pos.x, e.pos.y, e.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   private powerupGlyph(k: string): string {
@@ -270,26 +322,35 @@ export class Renderer {
     ctx.fillStyle = "rgba(108, 185, 255, 0.18)";
     ctx.fillRect(0, barH - 1, W, 1);
 
-    // Character portrait (left side)
-    const portraitX = 16;
+    // Character portrait (left side): sprite over a colored aura disc.
+    const portraitX = 26;
     const portraitY = barH / 2;
+    const preset = getCharacter(p.characterId);
     ctx.save();
     ctx.shadowColor = p.color;
-    ctx.shadowBlur = 8;
-    ctx.fillStyle = p.color;
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = "rgba(255,255,255,0.08)";
     ctx.beginPath();
-    ctx.arc(portraitX, portraitY, 14, 0, Math.PI * 2);
+    ctx.arc(portraitX, portraitY, 16, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    const portraitImg = getSprite(preset.spriteKey);
+    if (portraitImg) {
+      const sz = 28;
+      ctx.drawImage(portraitImg, portraitX - sz / 2, portraitY - sz / 2, sz, sz);
+    }
     ctx.fillStyle = "#e6ecff";
     ctx.font = "bold 11px ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    const preset = getCharacter(p.characterId);
-    ctx.fillText(`${p.nickname}`, portraitX + 20, portraitY - 7);
+    ctx.fillText(`${p.nickname}`, portraitX + 22, portraitY - 7);
     ctx.fillStyle = "#8b96b8";
     ctx.font = "10px ui-sans-serif, system-ui, sans-serif";
-    ctx.fillText(`${preset.displayName} · Lv ${p.level}`, portraitX + 20, portraitY + 7);
+    ctx.fillText(
+      `${preset.displayName} · Lv ${p.level}`,
+      portraitX + 22,
+      portraitY + 7,
+    );
 
     // HP bar
     const hpX = 150,

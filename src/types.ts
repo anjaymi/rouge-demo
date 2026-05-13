@@ -26,6 +26,9 @@ export interface CharacterPreset {
   baseRadius: number;
   baseRegen: number; // passive hp/s
   pickupRange: number;
+  /** Sprite key in src/sprites.ts. Renderer draws this image
+   *  for the player and the character-select portrait. */
+  spriteKey: import("./sprites").SpriteKey;
 }
 
 export interface PlayerConfig {
