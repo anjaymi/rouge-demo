@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Rouge Demo — Top-Down Roguelike</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game" width="960" height="600"></canvas>
+      <div id="overlay" class="overlay hidden">
+        <div class="panel">
+          <h2 id="overlay-title">Paused</h2>
+          <p id="overlay-subtitle">Press P to resume</p>
+          <div id="overlay-body" class="body"></div>
+          <div id="overlay-choices" class="choices"></div>
+          <div class="actions-row">
+            <button id="overlay-action" class="action hidden">Restart</button>
+            <button id="overlay-secondary" class="ghost hidden">Cancel</button>
+          </div>
+        </div>
+      </div>
+      <div id="start" class="overlay">
+        <div class="panel wide" id="start-body"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
