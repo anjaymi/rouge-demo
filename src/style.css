@@ -1,0 +1,163 @@
+:root {
+  color-scheme: dark;
+  --bg: #0c0f1a;
+  --panel: rgba(10, 14, 26, 0.92);
+  --panel-border: #2a3358;
+  --text: #e6ecff;
+  --muted: #8b96b8;
+  --accent: #6cb9ff;
+  --accent-2: #ffb05a;
+  --good: #5ddb8a;
+  --bad: #ff6464;
+  --xp: #5ad1ff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow: hidden;
+}
+
+#app {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#game {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  image-rendering: pixelated;
+  background: radial-gradient(ellipse at center, #141a30 0%, #070912 70%);
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 4, 12, 0.55);
+  backdrop-filter: blur(2px);
+  z-index: 10;
+}
+
+.overlay.hidden {
+  display: none;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  padding: 28px 32px;
+  min-width: 360px;
+  max-width: 560px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  text-align: center;
+}
+
+.panel h1 {
+  margin: 0 0 6px 0;
+  font-size: 32px;
+  letter-spacing: 0.5px;
+}
+
+.panel h2 {
+  margin: 0 0 6px 0;
+  font-size: 24px;
+}
+
+.panel .tag {
+  margin: 0 0 18px 0;
+  color: var(--muted);
+}
+
+.panel .controls {
+  text-align: left;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 18px 0;
+  color: var(--muted);
+}
+
+.panel .controls li {
+  padding: 4px 0;
+}
+
+.panel .controls b {
+  color: var(--text);
+}
+
+.action {
+  background: var(--accent);
+  color: #0c0f1a;
+  border: 0;
+  padding: 10px 22px;
+  font-size: 15px;
+  font-weight: 700;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: transform 0.08s ease, filter 0.08s ease;
+}
+
+.action:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.action.hidden {
+  display: none;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin: 12px 0 6px 0;
+}
+
+@media (min-width: 720px) {
+  .choices {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.choice {
+  background: #161b30;
+  border: 1px solid var(--panel-border);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 14px 14px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.1s ease, transform 0.08s ease, background 0.1s ease;
+}
+
+.choice:hover {
+  border-color: var(--accent);
+  background: #1a2244;
+  transform: translateY(-1px);
+}
+
+.choice .name {
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--accent);
+}
+
+.choice .desc {
+  color: var(--muted);
+  font-size: 13px;
+}
