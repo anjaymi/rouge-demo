@@ -1,15 +1,24 @@
 import type {
+  ActivePowerup,
   Enemy,
+  EnemyKind,
   FloatingText,
   GameState,
+  HighScoreEntry,
   Particle,
   Player,
+  PlayerConfig,
+  PowerupDrop,
+  PowerupKind,
   Projectile,
+  RunStats,
   Vec2,
   XpOrb,
 } from "./types";
 import {
+  createEnemy,
   createPlayer,
+  createPowerupDrop,
   createProjectile,
   createXpOrb,
   resetIds,
@@ -30,6 +39,10 @@ import {
   resetUpgrades,
   type Upgrade,
 } from "./upgrades";
+import { POWERUP_KINDS, POWERUPS } from "./powerups";
+import { getCharacter } from "./characters";
+import { buildShot, damageMultiplier } from "./weapons";
+import { saveHighScore } from "./storage";
 
 export interface GameOptions {
   worldWidth: number;
@@ -41,12 +54,22 @@ export class Game {
   worldWidth: number;
   worldHeight: number;
 
+  config!: PlayerConfig;
   player!: Player;
   enemies: Enemy[] = [];
   projectiles: Projectile[] = [];
   xpOrbs: XpOrb[] = [];
+  powerupDrops: PowerupDrop[] = [];
   particles: Particle[] = [];
   floats: FloatingText[] = [];
+
+  /** Map of active powerup kind → remaining seconds. Powerups with duration>0. */
+  activePowerups = new Map<PowerupKind, number>();
+
+  /** Visual ring rotation for orbiters. */
+  orbiterAngle = 0;
+  /** Whose orbiters have hit which enemy (frame-key set, refreshed every frame). */
+  private orbiterHits = new Set<number>();
 
   spawner: Spawner;
   input: Input;
@@ -55,9 +78,15 @@ export class Game {
   pendingLevelUps = 0;
   currentChoices: Upgrade[] = [];
 
+  stats!: RunStats;
+
+  /** Final entry persisted on death (so the UI can show it). */
+  lastHighScore: HighScoreEntry | null = null;
+
   // event hooks for the UI
   onStateChange: (s: GameState) => void = () => {};
   onLevelUp: (choices: Upgrade[]) => void = () => {};
+  onPowerupPicked: (kind: PowerupKind) => void = () => {};
 
   constructor(opts: GameOptions) {
     this.worldWidth = opts.worldWidth;
@@ -68,40 +97,49 @@ export class Game {
       spawnPadding: 40,
     });
     this.input = new Input();
-    this.resetWorld();
   }
 
   resize(w: number, h: number): void {
     this.worldWidth = w;
     this.worldHeight = h;
-    this.spawner = new Spawner({
-      worldWidth: w,
-      worldHeight: h,
-      spawnPadding: 40,
-    });
-    // re-center player if needed
+    this.spawner.resize(w, h);
     if (this.player) {
       this.player.pos.x = clamp(this.player.pos.x, 20, w - 20);
       this.player.pos.y = clamp(this.player.pos.y, 20, h - 20);
     }
   }
 
-  resetWorld(): void {
+  resetWorld(config: PlayerConfig): void {
     resetIds();
     resetUpgrades();
-    this.player = createPlayer({
-      x: this.worldWidth / 2,
-      y: this.worldHeight / 2,
-    });
+    this.config = config;
+    const preset = getCharacter(config.characterId);
+    this.player = createPlayer(
+      { x: this.worldWidth / 2, y: this.worldHeight / 2 },
+      preset,
+      config,
+    );
     this.enemies = [];
     this.projectiles = [];
     this.xpOrbs = [];
+    this.powerupDrops = [];
     this.particles = [];
     this.floats = [];
+    this.activePowerups.clear();
     this.spawner.reset();
     this.elapsed = 0;
     this.pendingLevelUps = 0;
     this.currentChoices = [];
+    this.lastHighScore = null;
+    this.stats = {
+      kills: 0,
+      bossKills: 0,
+      eliteKills: 0,
+      damageDealt: 0,
+      xpCollected: 0,
+      powerupsCollected: 0,
+      startedAt: Date.now(),
+    };
   }
 
   setState(s: GameState): void {
@@ -110,13 +148,14 @@ export class Game {
     this.onStateChange(s);
   }
 
-  start(): void {
-    this.resetWorld();
+  start(config: PlayerConfig): void {
+    this.resetWorld(config);
     this.setState("playing");
   }
 
   restart(): void {
-    this.start();
+    if (!this.config) return;
+    this.start(this.config);
   }
 
   togglePause(): void {
@@ -159,7 +198,6 @@ export class Game {
         const choice = this.currentChoices[d - 1];
         if (choice) this.pickUpgrade(choice);
       }
-      // keep updating particles/floats only
       this.updateVisuals(dt);
       return;
     }
@@ -169,15 +207,17 @@ export class Game {
     }
 
     this.elapsed += dt;
+    this.tickActivePowerups(dt);
     this.updatePlayer(dt);
+    this.updateOrbiters(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateXpOrbs(dt);
-    this.spawner.update(dt, this.player, this.enemies);
+    this.updatePowerupDrops(dt);
+    this.spawner.update(dt, this.player, this.enemies, this.elapsed);
     this.updateVisuals(dt);
     this.handleCollisions(dt);
 
-    // regen
     if (this.player.regen > 0 && this.player.hp < this.player.maxHp) {
       this.player.hp = Math.min(
         this.player.maxHp,
@@ -187,7 +227,16 @@ export class Game {
 
     if (this.player.hp <= 0) {
       this.player.alive = false;
+      this.recordHighScore();
       this.setState("gameover");
+    }
+  }
+
+  private tickActivePowerups(dt: number): void {
+    for (const [k, t] of this.activePowerups) {
+      const left = t - dt;
+      if (left <= 0) this.activePowerups.delete(k);
+      else this.activePowerups.set(k, left);
     }
   }
 
@@ -200,66 +249,88 @@ export class Game {
     p.pos.y = clamp(p.pos.y + p.vel.y * dt, p.radius, this.worldHeight - p.radius);
 
     if (p.iframes > 0) p.iframes -= dt;
-    p.fireCooldown -= dt;
+    const frenzy = this.activePowerups.has("frenzy");
+    const fireRateMul = frenzy ? 3 : 1;
+    p.fireCooldown -= dt * fireRateMul;
     if (p.fireCooldown <= 0) {
       const target = this.nearestEnemyTo(p.pos);
       if (target) {
         p.fireCooldown += p.fireInterval;
         this.firePlayerShot(target.pos);
       } else {
-        p.fireCooldown = Math.min(p.fireCooldown + dt, 0); // tick down slowly until something to shoot
+        p.fireCooldown = Math.min(p.fireCooldown + dt, 0);
       }
     }
   }
 
   private firePlayerShot(target: Vec2): void {
     const p = this.player;
-    const baseAngle = angleBetween(p.pos, target);
-    const n = p.projectilesPerShot;
-    const totalSpread = (p.spreadDeg * Math.PI) / 180;
-    for (let i = 0; i < n; i++) {
-      const t = n === 1 ? 0 : i / (n - 1) - 0.5; // -0.5..0.5
-      const angle = baseAngle + t * totalSpread;
-      const isCrit = Math.random() < p.critChance;
-      const dmg = p.projectileDamage * (isCrit ? 2 : 1);
-      const vel = fromAngle(angle, p.projectileSpeed);
-      this.projectiles.push(
-        createProjectile(
-          "player",
-          p.pos,
-          vel,
-          dmg,
-          p.projectileRadius,
-          p.projectileLifetime,
-          p.projectilePierce,
-          isCrit ? "#ffd86b" : "#9fdaff",
-          isCrit,
-        ),
-      );
+    const frenzy = this.activePowerups.has("frenzy");
+    const nearest = this.nearestEnemyTo(p.pos);
+    const nearestD2 = nearest ? dist2(nearest.pos, p.pos) : Infinity;
+    const dmgMul = damageMultiplier(p, frenzy, nearestD2);
+    const shots = buildShot(p, target, dmgMul, frenzy ? 3 : 1);
+    for (const s of shots) this.projectiles.push(s);
+  }
+
+  private updateOrbiters(dt: number): void {
+    this.orbiterAngle += dt * 2.4;
+    this.orbiterHits.clear();
+    if (this.player.orbiters <= 0) return;
+    const p = this.player;
+    const radius = 70;
+    const dmg = 16 * this.player.orbiters;
+    for (let i = 0; i < p.orbiters; i++) {
+      const a = this.orbiterAngle + (i / p.orbiters) * TAU;
+      const ox = p.pos.x + Math.cos(a) * radius;
+      const oy = p.pos.y + Math.sin(a) * radius;
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        if (this.orbiterHits.has(e.id)) continue;
+        const r = e.radius + 14;
+        const ddx = e.pos.x - ox;
+        const ddy = e.pos.y - oy;
+        if (ddx * ddx + ddy * ddy < r * r) {
+          this.applyDamageToEnemy(e, dmg * dt * 4, p.color, false);
+          this.orbiterHits.add(e.id);
+        }
+      }
     }
   }
 
   private updateEnemies(dt: number): void {
+    const player = this.player;
+    const newSummons: Enemy[] = [];
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      const dx = this.player.pos.x - e.pos.x;
-      const dy = this.player.pos.y - e.pos.y;
+      const dx = player.pos.x - e.pos.x;
+      const dy = player.pos.y - e.pos.y;
       const d = Math.hypot(dx, dy);
+
+      // movement: summoner keeps distance, others chase
+      let moveScale = 1;
+      if (
+        e.enemyKind === "summoner" &&
+        e.preferredDistance !== undefined &&
+        d < e.preferredDistance
+      ) {
+        moveScale = -0.7;
+      }
       if (d > 0.0001) {
-        e.vel.x = (dx / d) * e.speed;
-        e.vel.y = (dy / d) * e.speed;
+        e.vel.x = (dx / d) * e.speed * moveScale;
+        e.vel.y = (dy / d) * e.speed * moveScale;
       }
       e.pos.x += e.vel.x * dt;
       e.pos.y += e.vel.y * dt;
       if (e.touchCooldown > 0) e.touchCooldown -= dt;
       if (e.hitFlash > 0) e.hitFlash -= dt;
 
-      // shooter behavior
+      // ranged shooter
       if (e.fireInterval !== undefined && e.fireCooldown !== undefined) {
         e.fireCooldown -= dt;
         if (e.fireCooldown <= 0 && d < 460) {
           e.fireCooldown += e.fireInterval;
-          const angle = angleBetween(e.pos, this.player.pos);
+          const angle = angleBetween(e.pos, player.pos);
           const vel = fromAngle(angle, e.projectileSpeed ?? 220);
           this.projectiles.push(
             createProjectile(
@@ -274,6 +345,80 @@ export class Game {
             ),
           );
         }
+      }
+
+      // summoner spawns grunts
+      if (
+        e.enemyKind === "summoner" &&
+        e.summonInterval !== undefined &&
+        e.summonCooldown !== undefined
+      ) {
+        e.summonCooldown -= dt;
+        if (e.summonCooldown <= 0) {
+          e.summonCooldown += e.summonInterval;
+          const ang = rand(0, TAU);
+          const off = fromAngle(ang, 36);
+          newSummons.push(
+            createEnemy(
+              "grunt",
+              { x: e.pos.x + off.x, y: e.pos.y + off.y },
+              this.spawner.difficulty() * 0.7,
+            ),
+          );
+          this.spawnFloat(
+            { x: e.pos.x, y: e.pos.y - e.radius - 6 },
+            "Summon",
+            "#5b8bff",
+          );
+        }
+      }
+
+      // exploder fuse: tick when close
+      if (e.enemyKind === "exploder" && e.fuseTime !== undefined) {
+        if (d < (e.explodeRadius ?? 60) * 0.75) {
+          e.fuseTime -= dt;
+          if (e.fuseTime <= 0) {
+            this.explodeAt(e);
+            e.alive = false;
+          }
+        }
+      }
+    }
+    for (const s of newSummons) this.enemies.push(s);
+  }
+
+  private explodeAt(e: Enemy): void {
+    const r = e.explodeRadius ?? 60;
+    const dmg = e.explodeDamage ?? 20;
+    // big particle ring
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * TAU;
+      this.particles.push({
+        pos: { x: e.pos.x, y: e.pos.y },
+        vel: fromAngle(a, rand(180, 280)),
+        life: 0.5,
+        maxLife: 0.5,
+        color: "#ffae3a",
+        size: rand(2.5, 5),
+      });
+    }
+    // shock-ring float
+    this.spawnFloat(
+      { x: e.pos.x, y: e.pos.y },
+      "BOOM",
+      "#ffae3a",
+    );
+    // damage player if within radius
+    const pd = Math.hypot(this.player.pos.x - e.pos.x, this.player.pos.y - e.pos.y);
+    if (pd < r + this.player.radius) {
+      this.damagePlayer(dmg);
+    }
+    // damage other enemies (smaller share, helps gameplay)
+    for (const other of this.enemies) {
+      if (other === e || !other.alive) continue;
+      const od = Math.hypot(other.pos.x - e.pos.x, other.pos.y - e.pos.y);
+      if (od < r + other.radius) {
+        this.applyDamageToEnemy(other, dmg * 0.5, "#ffae3a", false);
       }
     }
   }
@@ -298,7 +443,11 @@ export class Game {
 
   private updateXpOrbs(dt: number): void {
     const p = this.player;
-    const pickR2 = p.pickupRange * p.pickupRange;
+    const vacuum = this.activePowerups.has("vacuum");
+    const pickR = vacuum
+      ? Math.max(this.worldWidth, this.worldHeight) * 1.2
+      : p.pickupRange;
+    const pickR2 = pickR * pickR;
     const collectR2 = (p.radius + 6) * (p.radius + 6);
     for (const o of this.xpOrbs) {
       if (!o.alive) continue;
@@ -308,8 +457,7 @@ export class Game {
         const dx = p.pos.x - o.pos.x;
         const dy = p.pos.y - o.pos.y;
         const d = Math.sqrt(d2) || 1;
-        // accelerate toward player; faster when closer
-        const speed = 220 + (1 - d / p.pickupRange) * 380;
+        const speed = vacuum ? 900 : 220 + (1 - d / pickR) * 380;
         o.pos.x += (dx / d) * speed * dt;
         o.pos.y += (dy / d) * speed * dt;
       }
@@ -320,10 +468,74 @@ export class Game {
     }
   }
 
+  private updatePowerupDrops(dt: number): void {
+    const p = this.player;
+    const r2 = (p.radius + 14) * (p.radius + 14);
+    for (const d of this.powerupDrops) {
+      if (!d.alive) continue;
+      d.age += dt;
+      if (dist2(d.pos, p.pos) < r2) {
+        d.alive = false;
+        this.applyPowerup(d.powerup);
+      }
+    }
+    this.powerupDrops = this.powerupDrops.filter((d) => d.alive);
+  }
+
+  private applyPowerup(k: PowerupKind): void {
+    const def = POWERUPS[k];
+    this.stats.powerupsCollected += 1;
+    this.onPowerupPicked(k);
+    this.spawnFloat(
+      { x: this.player.pos.x, y: this.player.pos.y - this.player.radius - 14 },
+      def.name,
+      def.color,
+    );
+    switch (k) {
+      case "vacuum":
+        // updateXpOrbs reads the flag; just set a brief active timer
+        this.activePowerups.set("vacuum", 1.0);
+        break;
+      case "shield":
+        this.activePowerups.set("shield", def.duration);
+        this.player.iframes = Math.max(this.player.iframes, def.duration);
+        break;
+      case "frenzy":
+        this.activePowerups.set("frenzy", def.duration);
+        break;
+      case "bomb": {
+        // damage all on-screen enemies; bigger to bosses
+        const radius = Math.max(this.worldWidth, this.worldHeight);
+        for (const e of this.enemies) {
+          if (!e.alive) continue;
+          const d2 = dist2(e.pos, this.player.pos);
+          if (d2 < radius * radius) {
+            const dmg = e.enemyKind === "boss" ? 60 : 200;
+            this.applyDamageToEnemy(e, dmg, "#ffffff", false);
+          }
+        }
+        // screen-shake-ish visual
+        for (let i = 0; i < 50; i++) {
+          const a = (i / 50) * TAU;
+          this.particles.push({
+            pos: { x: this.player.pos.x, y: this.player.pos.y },
+            vel: fromAngle(a, rand(220, 420)),
+            life: 0.6,
+            maxLife: 0.6,
+            color: "#ffffff",
+            size: rand(2, 4),
+          });
+        }
+        break;
+      }
+    }
+  }
+
   private collectXp(amount: number): void {
     const p = this.player;
     const gained = amount * p.xpGainMultiplier;
     p.xp += gained;
+    this.stats.xpCollected += gained;
     while (p.xp >= p.xpToNext) {
       p.xp -= p.xpToNext;
       p.level += 1;
@@ -349,6 +561,32 @@ export class Game {
     return best;
   }
 
+  private applyDamageToEnemy(
+    e: Enemy,
+    dmg: number,
+    sourceColor: string,
+    showFloat: boolean,
+    isCrit = false,
+  ): boolean {
+    const before = e.hp;
+    e.hp -= dmg;
+    e.hitFlash = 0.1;
+    this.stats.damageDealt += Math.max(0, before - Math.max(0, e.hp));
+    this.spawnHitParticles(e.pos, sourceColor);
+    if (showFloat) {
+      this.spawnFloat(
+        { x: e.pos.x, y: e.pos.y },
+        (isCrit ? "!" : "") + Math.round(dmg).toString(),
+        isCrit ? "#ffd86b" : "#ffffff",
+      );
+    }
+    if (e.hp <= 0) {
+      this.killEnemy(e);
+      return true;
+    }
+    return false;
+  }
+
   private handleCollisions(dt: number): void {
     // player projectiles vs enemies
     for (const pr of this.projectiles) {
@@ -357,20 +595,24 @@ export class Game {
         if (!e.alive) continue;
         if (pr.hitIds.has(e.id)) continue;
         if (circlesOverlap(pr.pos, pr.radius, e.pos, e.radius)) {
-          e.hp -= pr.damage;
-          e.hitFlash = 0.1;
           pr.hitIds.add(e.id);
-          this.spawnHitParticles(pr.pos, pr.color);
-          this.spawnFloat(
-            { x: pr.pos.x, y: pr.pos.y },
-            (pr.isCrit ? "!" : "") + Math.round(pr.damage).toString(),
-            pr.isCrit ? "#ffd86b" : "#ffffff",
-          );
-          if (e.hp <= 0) {
-            this.killEnemy(e);
-          }
+          this.applyDamageToEnemy(e, pr.damage, pr.color, true, pr.isCrit);
           if (pr.pierce > 0) {
             pr.pierce -= 1;
+          } else if (pr.ricochetsLeft > 0) {
+            // chain to nearest unhit enemy
+            const target = this.nearestUnhitEnemy(pr.pos, pr.hitIds);
+            if (target) {
+              pr.ricochetsLeft -= 1;
+              const ang = angleBetween(pr.pos, target.pos);
+              const speed = Math.hypot(pr.vel.x, pr.vel.y) || 480;
+              pr.vel.x = Math.cos(ang) * speed;
+              pr.vel.y = Math.sin(ang) * speed;
+              pr.lifetime = Math.max(pr.lifetime, 0.6);
+            } else {
+              pr.alive = false;
+            }
+            break;
           } else {
             pr.alive = false;
             break;
@@ -396,6 +638,7 @@ export class Game {
     for (const e of this.enemies) {
       if (!e.alive) continue;
       if (e.touchCooldown > 0) continue;
+      if (e.damage <= 0) continue; // exploders deal damage only on explosion
       if (circlesOverlap(e.pos, e.radius, this.player.pos, this.player.radius)) {
         this.damagePlayer(e.damage);
         e.touchCooldown = 0.6;
@@ -430,13 +673,27 @@ export class Game {
     this.projectiles = this.projectiles.filter((p) => p.alive);
     this.enemies = this.enemies.filter((e) => e.alive);
     this.xpOrbs = this.xpOrbs.filter((o) => o.alive);
-    // particles / floats updated in updateVisuals via filter
     void dt;
+  }
+
+  private nearestUnhitEnemy(pos: Vec2, hitIds: Set<number>): Enemy | null {
+    let best: Enemy | null = null;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (hitIds.has(e.id)) continue;
+      const d = dist2(e.pos, pos);
+      if (d < bestD && d < 320 * 320) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
   }
 
   private damagePlayer(amount: number): void {
     const p = this.player;
-    if (p.iframes > 0) return;
+    if (p.iframes > 0 || this.activePowerups.has("shield")) return;
     p.hp -= amount;
     p.iframes = 0.6;
     this.spawnFloat(
@@ -449,7 +706,16 @@ export class Game {
 
   private killEnemy(e: Enemy): void {
     e.alive = false;
-    // spawn xp orbs (boss drops a chunky orb plus several small ones)
+    this.stats.kills += 1;
+    if (e.enemyKind === "boss") this.stats.bossKills += 1;
+    if (e.elite) this.stats.eliteKills += 1;
+    // lifesteal
+    if (this.player.lifestealPct > 0) {
+      const heal =
+        Math.max(0.5, Math.round(this.player.maxHp * this.player.lifestealPct * 10) / 10);
+      this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
+    }
+    // spawn xp orbs
     if (e.enemyKind === "boss") {
       for (let i = 0; i < 6; i++) {
         const off = fromAngle(rand(0, TAU), rand(10, 40));
@@ -458,9 +724,26 @@ export class Game {
         );
       }
     } else {
-      this.xpOrbs.push(createXpOrb({ ...e.pos }, e.xpValue));
+      const drops = e.elite ? 2 : 1;
+      for (let i = 0; i < drops; i++) {
+        const off = drops > 1 ? fromAngle(rand(0, TAU), rand(2, 16)) : { x: 0, y: 0 };
+        this.xpOrbs.push(
+          createXpOrb({ x: e.pos.x + off.x, y: e.pos.y + off.y }, e.xpValue),
+        );
+      }
     }
     this.spawnDeathParticles(e.pos, e.color);
+    this.maybeDropPowerup(e);
+  }
+
+  private maybeDropPowerup(e: Enemy): void {
+    let chance = 0.018 + this.player.luckyBonus;
+    if (e.elite) chance += 0.15;
+    if (e.enemyKind === "boss") chance = 1;
+    if (Math.random() < chance) {
+      const kind = POWERUP_KINDS[Math.floor(Math.random() * POWERUP_KINDS.length)]!;
+      this.powerupDrops.push(createPowerupDrop({ ...e.pos }, kind));
+    }
   }
 
   private spawnHitParticles(pos: Vec2, color: string): void {
@@ -521,4 +804,41 @@ export class Game {
     this.particles = this.particles.filter((p) => p.life > 0);
     this.floats = this.floats.filter((f) => f.life > 0);
   }
+
+  activePowerupList(): ActivePowerup[] {
+    const out: ActivePowerup[] = [];
+    for (const [k, t] of this.activePowerups) {
+      if (k === "vacuum" || k === "bomb") continue; // not visible timers
+      out.push({ kind: k, timeLeft: t });
+    }
+    return out;
+  }
+
+  private recordHighScore(): void {
+    if (!this.config) return;
+    const s = this.stats;
+    const score = Math.round(
+      s.kills * 10 +
+        s.bossKills * 250 +
+        s.eliteKills * 25 +
+        this.player.level * 60 +
+        Math.floor(this.elapsed),
+    );
+    const entry: HighScoreEntry = {
+      characterId: this.config.characterId,
+      nickname: this.config.nickname,
+      level: this.player.level,
+      survivedSec: Math.floor(this.elapsed),
+      kills: s.kills,
+      score,
+      date: Date.now(),
+    };
+    saveHighScore(entry);
+    this.lastHighScore = entry;
+  }
+}
+
+// Tiny helper exported for tests / future hooks.
+export function _typeAssert(k: EnemyKind): EnemyKind {
+  return k;
 }

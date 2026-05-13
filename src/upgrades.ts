@@ -153,13 +153,24 @@ const ALL_UPGRADES: Upgrade[] = [
   {
     id: "crit",
     name: "Critical Eye",
-    desc: "+10% crit chance (2x damage)",
+    desc: "+10% crit chance",
     rarity: "epic",
     apply: (p) => {
       p.critChance = Math.min(0.85, p.critChance + 0.1);
       bump("crit");
     },
     maxStacks: 6,
+  },
+  {
+    id: "critdmg",
+    name: "Devastator",
+    desc: "+0.5x crit damage multiplier",
+    rarity: "rare",
+    apply: (p) => {
+      p.critMultiplier += 0.5;
+      bump("critdmg");
+    },
+    maxStacks: 5,
   },
   {
     id: "heal",
@@ -170,6 +181,86 @@ const ALL_UPGRADES: Upgrade[] = [
       p.hp = Math.min(p.maxHp, p.hp + 40);
       bump("heal");
     },
+  },
+  {
+    id: "orbiter",
+    name: "Orbital",
+    desc: "Adds a damaging orb circling you",
+    rarity: "epic",
+    apply: (p) => {
+      p.orbiters += 1;
+      bump("orbiter");
+    },
+    maxStacks: 4,
+  },
+  {
+    id: "ricochet",
+    name: "Ricochet",
+    desc: "+1 ricochet: shots chain to a nearby enemy",
+    rarity: "rare",
+    apply: (p) => {
+      p.ricochetChains += 1;
+      bump("ricochet");
+    },
+    maxStacks: 4,
+  },
+  {
+    id: "vampire",
+    name: "Vampiric Aura",
+    desc: "Heal 1% max HP per kill",
+    rarity: "epic",
+    apply: (p) => {
+      p.lifestealPct += 0.01;
+      bump("vampire");
+    },
+    maxStacks: 5,
+  },
+  {
+    id: "berserker",
+    name: "Berserker",
+    desc: "+50% damage when below 30% HP",
+    rarity: "rare",
+    apply: (p) => {
+      p.berserkerBonus += 0.5;
+      bump("berserker");
+    },
+    maxStacks: 2,
+  },
+  {
+    id: "sniper",
+    name: "Sniper",
+    desc: "+40% damage if no enemy within 200px",
+    rarity: "rare",
+    apply: (p) => {
+      p.sniperBonus += 0.4;
+      bump("sniper");
+    },
+    maxStacks: 2,
+  },
+  {
+    id: "lucky",
+    name: "Lucky Charm",
+    desc: "+3% powerup drop chance",
+    rarity: "common",
+    apply: (p) => {
+      p.luckyBonus += 0.03;
+      bump("lucky");
+    },
+    maxStacks: 4,
+  },
+  {
+    id: "glasscannon",
+    name: "Glass Cannon",
+    desc: "-25% max HP, +40% damage",
+    rarity: "epic",
+    apply: (p) => {
+      const newMax = Math.max(20, Math.round(p.maxHp * 0.75));
+      p.hp = Math.min(p.hp, newMax);
+      p.maxHp = newMax;
+      p.projectileDamage *= 1.4;
+      bump("glasscannon");
+    },
+    maxStacks: 2,
   },
 ];
 

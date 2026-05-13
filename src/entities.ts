@@ -1,11 +1,17 @@
 import type {
+  CharacterPreset,
   Enemy,
   EnemyKind,
   Player,
+  PlayerConfig,
+  PowerupDrop,
+  PowerupKind,
   Projectile,
+  StarterBuffId,
   Vec2,
   XpOrb,
 } from "./types";
+import { WEAPON_BASES } from "./weapons";
 
 let nextId = 1;
 export function newId(): number {
@@ -16,35 +22,72 @@ export function resetIds(): void {
   nextId = 1;
 }
 
-export function createPlayer(pos: Vec2): Player {
-  return {
+export function createPlayer(
+  pos: Vec2,
+  preset: CharacterPreset,
+  config: PlayerConfig,
+): Player {
+  const weapon = WEAPON_BASES[preset.weapon];
+  const player: Player = {
     id: newId(),
     kind: "player",
     pos: { x: pos.x, y: pos.y },
     vel: { x: 0, y: 0 },
-    radius: 14,
+    radius: preset.baseRadius,
     alive: true,
-    hp: 100,
-    maxHp: 100,
-    speed: 210,
+    characterId: preset.id,
+    nickname: config.nickname,
+    color: config.color,
+    hp: preset.baseHp,
+    maxHp: preset.baseHp,
+    speed: preset.baseSpeed,
     iframes: 0,
-    pickupRange: 90,
+    pickupRange: preset.pickupRange,
     level: 1,
     xp: 0,
     xpToNext: 5,
+    weapon: preset.weapon,
     fireCooldown: 0,
-    fireInterval: 0.55,
-    projectileSpeed: 480,
-    projectileDamage: 14,
-    projectileRadius: 5,
-    projectileLifetime: 1.3,
-    projectilePierce: 0,
-    projectilesPerShot: 1,
-    spreadDeg: 0,
+    fireInterval: weapon.fireInterval,
+    projectileSpeed: weapon.projectileSpeed,
+    projectileDamage: weapon.projectileDamage,
+    projectileRadius: weapon.projectileRadius,
+    projectileLifetime: weapon.projectileLifetime,
+    projectilePierce: weapon.projectilePierce,
+    projectilesPerShot: weapon.projectilesPerShot,
+    spreadDeg: weapon.spreadDeg,
     critChance: 0.05,
+    critMultiplier: 2,
+    ricochetChains: 0,
     xpGainMultiplier: 1,
-    regen: 0,
+    regen: preset.baseRegen,
+    orbiters: 0,
+    lifestealPct: 0,
+    berserkerBonus: 0,
+    sniperBonus: 0,
+    luckyBonus: 0,
   };
+  applyStarterBuff(player, config.starterBuff);
+  return player;
+}
+
+function applyStarterBuff(p: Player, id: StarterBuffId): void {
+  switch (id) {
+    case "hp":
+      p.maxHp += 25;
+      p.hp += 25;
+      break;
+    case "speed":
+      p.speed = Math.round(p.speed * 1.15);
+      break;
+    case "damage":
+      p.projectileDamage = Math.round(p.projectileDamage * 1.1 * 10) / 10;
+      break;
+    case "multishot":
+      p.projectilesPerShot += 1;
+      if (p.spreadDeg < 14) p.spreadDeg = Math.max(p.spreadDeg, 14);
+      break;
+  }
 }
 
 interface EnemyTemplate {
@@ -57,6 +100,11 @@ interface EnemyTemplate {
   fireInterval?: number;
   projectileSpeed?: number;
   projectileDamage?: number;
+  summonInterval?: number;
+  preferredDistance?: number;
+  explodeRadius?: number;
+  explodeDamage?: number;
+  fuseTime?: number;
 }
 
 const TEMPLATES: Record<EnemyKind, EnemyTemplate> = {
@@ -95,6 +143,27 @@ const TEMPLATES: Record<EnemyKind, EnemyTemplate> = {
     projectileSpeed: 220,
     projectileDamage: 8,
   },
+  exploder: {
+    hp: 30,
+    speed: 105,
+    damage: 0, // damage comes from explosion only
+    radius: 14,
+    xpValue: 2,
+    color: "#ffae3a",
+    fuseTime: 0.7,
+    explodeRadius: 78,
+    explodeDamage: 22,
+  },
+  summoner: {
+    hp: 55,
+    speed: 32,
+    damage: 6,
+    radius: 17,
+    xpValue: 5,
+    color: "#5b8bff",
+    summonInterval: 3.6,
+    preferredDistance: 320,
+  },
   boss: {
     hp: 900,
     speed: 60,
@@ -108,35 +177,59 @@ const TEMPLATES: Record<EnemyKind, EnemyTemplate> = {
   },
 };
 
+export interface EnemyOptions {
+  elite?: boolean;
+}
+
 export function createEnemy(
   kind: EnemyKind,
   pos: Vec2,
   difficultyScale = 1,
+  opts: EnemyOptions = {},
 ): Enemy {
   const t = TEMPLATES[kind];
-  const hp = Math.round(t.hp * difficultyScale);
+  const elite = !!opts.elite && kind !== "boss" && kind !== "exploder";
+  const eliteHpMul = elite ? 2.2 : 1;
+  const eliteDmgMul = elite ? 1.4 : 1;
+  const eliteSpeedMul = elite ? 1.05 : 1;
+  const hp = Math.round(t.hp * difficultyScale * eliteHpMul);
   const e: Enemy = {
     id: newId(),
     kind: "enemy",
     enemyKind: kind,
     pos: { x: pos.x, y: pos.y },
     vel: { x: 0, y: 0 },
-    radius: t.radius,
+    radius: t.radius * (elite ? 1.15 : 1),
     alive: true,
     hp,
     maxHp: hp,
-    speed: t.speed,
-    damage: t.damage,
+    speed: t.speed * eliteSpeedMul,
+    damage: Math.round(t.damage * eliteDmgMul),
     touchCooldown: 0,
-    xpValue: t.xpValue,
+    xpValue: elite ? t.xpValue * 2 : t.xpValue,
     color: t.color,
+    elite,
     hitFlash: 0,
   };
   if (t.fireInterval !== undefined) {
     e.fireInterval = t.fireInterval;
     e.fireCooldown = Math.random() * t.fireInterval;
     e.projectileSpeed = t.projectileSpeed;
-    e.projectileDamage = Math.round((t.projectileDamage ?? 8) * difficultyScale);
+    e.projectileDamage = Math.round(
+      (t.projectileDamage ?? 8) * difficultyScale * eliteDmgMul,
+    );
+  }
+  if (t.summonInterval !== undefined) {
+    e.summonInterval = t.summonInterval;
+    e.summonCooldown = t.summonInterval * 0.6;
+    e.preferredDistance = t.preferredDistance;
+  }
+  if (t.fuseTime !== undefined) {
+    e.fuseTime = t.fuseTime;
+    e.explodeRadius = t.explodeRadius;
+    e.explodeDamage = Math.round(
+      (t.explodeDamage ?? 20) * difficultyScale * eliteDmgMul,
+    );
   }
   return e;
 }
@@ -151,13 +244,14 @@ export function createProjectile(
   pierce: number,
   color: string,
   isCrit = false,
+  ricochetsLeft = 0,
 ): Projectile {
   return {
     id: newId(),
     kind: "projectile",
     owner,
     pos: { x: pos.x, y: pos.y },
-    vel,
+    vel: { x: vel.x, y: vel.y },
     radius,
     alive: true,
     damage,
@@ -166,6 +260,7 @@ export function createProjectile(
     hitIds: new Set(),
     color,
     isCrit,
+    ricochetsLeft,
   };
 }
 
@@ -178,6 +273,22 @@ export function createXpOrb(pos: Vec2, value: number): XpOrb {
     radius: value >= 4 ? 8 : 6,
     alive: true,
     value,
+    age: 0,
+  };
+}
+
+export function createPowerupDrop(
+  pos: Vec2,
+  powerup: PowerupKind,
+): PowerupDrop {
+  return {
+    id: newId(),
+    kind: "powerup",
+    pos: { x: pos.x, y: pos.y },
+    vel: { x: 0, y: 0 },
+    radius: 12,
+    alive: true,
+    powerup,
     age: 0,
   };
 }

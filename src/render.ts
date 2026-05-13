@@ -1,12 +1,7 @@
 import type { Game } from "./game";
-
-const ENEMY_LABEL: Record<string, string> = {
-  grunt: "Grunt",
-  swift: "Swift",
-  tank: "Tank",
-  shooter: "Hexer",
-  boss: "BOSS",
-};
+import { POWERUPS } from "./powerups";
+import { getCharacter } from "./characters";
+import { TAU } from "./math";
 
 export class Renderer {
   constructor(private ctx: CanvasRenderingContext2D) {}
@@ -33,19 +28,68 @@ export class Renderer {
       ctx.fill();
     }
 
+    // powerup drops
+    for (const d of g.powerupDrops) {
+      const def = POWERUPS[d.powerup];
+      const pulse = 1 + Math.sin(d.age * 5) * 0.18;
+      ctx.save();
+      ctx.shadowColor = def.color;
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = "rgba(255,255,255,0.10)";
+      ctx.beginPath();
+      ctx.arc(d.pos.x, d.pos.y, d.radius * 2 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.arc(d.pos.x, d.pos.y, d.radius * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = "#0a0e1c";
+      ctx.font = "bold 12px ui-sans-serif, system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(this.powerupGlyph(d.powerup), d.pos.x, d.pos.y + 0.5);
+    }
+
     // enemies
     for (const e of g.enemies) {
       const flash = e.hitFlash > 0;
+      // elite halo
+      if (e.elite && !flash) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+        ctx.beginPath();
+        ctx.arc(e.pos.x, e.pos.y, e.radius + 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = flash ? "#ffffff" : e.color;
       ctx.beginPath();
       ctx.arc(e.pos.x, e.pos.y, e.radius, 0, Math.PI * 2);
       ctx.fill();
       // small ring outline
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "rgba(0,0,0,0.35)";
+      ctx.lineWidth = e.elite ? 3 : 2;
+      ctx.strokeStyle = e.elite ? "#fff7c0" : "rgba(0,0,0,0.35)";
       ctx.beginPath();
       ctx.arc(e.pos.x, e.pos.y, e.radius, 0, Math.PI * 2);
       ctx.stroke();
+
+      // exploder fuse ring
+      if (e.enemyKind === "exploder" && e.fuseTime !== undefined) {
+        const initial = 0.7;
+        const t = 1 - Math.max(0, e.fuseTime) / initial;
+        if (t > 0) {
+          ctx.strokeStyle = "#ffae3a";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(
+            e.pos.x,
+            e.pos.y,
+            e.radius + 4,
+            -Math.PI / 2,
+            -Math.PI / 2 + Math.PI * 2 * t,
+          );
+          ctx.stroke();
+        }
+      }
 
       // hp bar (only if damaged)
       if (e.hp < e.maxHp) {
@@ -64,8 +108,12 @@ export class Renderer {
         ctx.font = "bold 12px ui-sans-serif, system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.fillText("BOSS", e.pos.x, e.pos.y - e.radius - 14);
+      } else if (e.elite) {
+        ctx.fillStyle = "#fff7c0";
+        ctx.font = "bold 10px ui-sans-serif, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("ELITE", e.pos.x, e.pos.y - e.radius - 14);
       }
-      void ENEMY_LABEL;
     }
 
     // projectiles
@@ -93,7 +141,7 @@ export class Renderer {
 
     // player
     const p = g.player;
-    {
+    if (p) {
       const iFlash = p.iframes > 0 && Math.floor(p.iframes * 20) % 2 === 0;
       // pickup radius (faint)
       ctx.strokeStyle = "rgba(108, 185, 255, 0.10)";
@@ -102,10 +150,28 @@ export class Renderer {
       ctx.arc(p.pos.x, p.pos.y, p.pickupRange, 0, Math.PI * 2);
       ctx.stroke();
 
+      // shield ring
+      if (g.activePowerups.has("shield")) {
+        ctx.strokeStyle = "rgba(255, 216, 107, 0.7)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(p.pos.x, p.pos.y, p.radius + 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // frenzy ring
+      if (g.activePowerups.has("frenzy")) {
+        ctx.strokeStyle = "rgba(255, 100, 100, 0.65)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.pos.x, p.pos.y, p.radius + 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       ctx.save();
-      ctx.shadowColor = "#6cb9ff";
+      ctx.shadowColor = p.color;
       ctx.shadowBlur = 14;
-      ctx.fillStyle = iFlash ? "#ffffff" : "#6cb9ff";
+      ctx.fillStyle = iFlash ? "#ffffff" : p.color;
       ctx.beginPath();
       ctx.arc(p.pos.x, p.pos.y, p.radius, 0, Math.PI * 2);
       ctx.fill();
@@ -124,6 +190,24 @@ export class Renderer {
         ctx.arc(ex, ey, 3, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      // orbiters
+      if (p.orbiters > 0) {
+        const radius = 70;
+        for (let i = 0; i < p.orbiters; i++) {
+          const a = g.orbiterAngle + (i / p.orbiters) * TAU;
+          const ox = p.pos.x + Math.cos(a) * radius;
+          const oy = p.pos.y + Math.sin(a) * radius;
+          ctx.save();
+          ctx.shadowColor = "#cf8bff";
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = "#cf8bff";
+          ctx.beginPath();
+          ctx.arc(ox, oy, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
     }
 
     // floating text
@@ -139,6 +223,21 @@ export class Renderer {
 
     this.drawHUD(g);
     ctx.restore();
+  }
+
+  private powerupGlyph(k: string): string {
+    switch (k) {
+      case "vacuum":
+        return "M";
+      case "shield":
+        return "S";
+      case "frenzy":
+        return "F";
+      case "bomb":
+        return "B";
+      default:
+        return "?";
+    }
   }
 
   private drawGrid(W: number, H: number): void {
@@ -162,6 +261,7 @@ export class Renderer {
     const ctx = this.ctx;
     const W = g.worldWidth;
     const p = g.player;
+    if (!p) return;
 
     // top bar background
     const barH = 56;
@@ -170,8 +270,29 @@ export class Renderer {
     ctx.fillStyle = "rgba(108, 185, 255, 0.18)";
     ctx.fillRect(0, barH - 1, W, 1);
 
+    // Character portrait (left side)
+    const portraitX = 16;
+    const portraitY = barH / 2;
+    ctx.save();
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(portraitX, portraitY, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = "#e6ecff";
+    ctx.font = "bold 11px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const preset = getCharacter(p.characterId);
+    ctx.fillText(`${p.nickname}`, portraitX + 20, portraitY - 7);
+    ctx.fillStyle = "#8b96b8";
+    ctx.font = "10px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText(`${preset.displayName} · Lv ${p.level}`, portraitX + 20, portraitY + 7);
+
     // HP bar
-    const hpX = 16,
+    const hpX = 150,
       hpY = 12,
       hpW = 220,
       hpH = 14;
@@ -193,7 +314,7 @@ export class Renderer {
     );
 
     // XP bar
-    const xpX = 16,
+    const xpX = 150,
       xpY = 32,
       xpW = 220,
       xpH = 10;
@@ -204,72 +325,52 @@ export class Renderer {
     ctx.strokeStyle = "rgba(255,255,255,0.12)";
     ctx.strokeRect(xpX + 0.5, xpY + 0.5, xpW, xpH);
 
-    // level label
-    ctx.fillStyle = "#e6ecff";
-    ctx.font = "bold 14px ui-sans-serif, system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(`Lv ${p.level}`, xpX + xpW + 10, xpY + xpH / 2 - 8);
     ctx.fillStyle = "#8b96b8";
-    ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
+    ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
     ctx.fillText(
-      `${Math.floor(p.xp)} / ${p.xpToNext}`,
-      xpX + xpW + 10,
-      xpY + xpH / 2 + 8,
+      `${Math.floor(p.xp)} / ${p.xpToNext} XP`,
+      xpX + xpW + 8,
+      xpY + xpH / 2,
     );
 
-    // timer
+    // timer (centered)
     const t = g.elapsed;
-    const mm = Math.floor(t / 60)
-      .toString()
-      .padStart(2, "0");
-    const ss = Math.floor(t % 60)
-      .toString()
-      .padStart(2, "0");
+    const mm = Math.floor(t / 60).toString().padStart(2, "0");
+    const ss = Math.floor(t % 60).toString().padStart(2, "0");
     ctx.fillStyle = "#e6ecff";
     ctx.font = "bold 22px ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(`${mm}:${ss}`, W / 2, barH / 2);
 
-    // boss timer / enemy count
+    // right side stats
     ctx.fillStyle = "#8b96b8";
     ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     const bossIn = Math.max(0, Math.ceil(g.spawner.bossTimer));
-    const enemyCount = g.enemies.length;
     ctx.fillText(
-      `Enemies ${enemyCount}   ·   Next boss ${bossIn}s`,
+      `Kills ${g.stats?.kills ?? 0}  ·  Enemies ${g.enemies.length}  ·  Boss ${bossIn}s`,
       W - 16,
-      barH / 2,
+      barH / 2 - 8,
     );
-
-    // game over banner
-    if (g.state === "gameover") {
-      ctx.fillStyle = "rgba(2,4,12,0.55)";
-      ctx.fillRect(0, 0, g.worldWidth, g.worldHeight);
-      ctx.fillStyle = "#ff6464";
-      ctx.font = "bold 52px ui-sans-serif, system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("GAME OVER", g.worldWidth / 2, g.worldHeight / 2 - 20);
-      ctx.fillStyle = "#e6ecff";
-      ctx.font = "16px ui-sans-serif, system-ui, sans-serif";
-      ctx.fillText(
-        `Survived ${mm}:${ss} · Level ${p.level}`,
-        g.worldWidth / 2,
-        g.worldHeight / 2 + 18,
-      );
-      ctx.fillStyle = "#8b96b8";
-      ctx.fillText(
-        "Press R to restart",
-        g.worldWidth / 2,
-        g.worldHeight / 2 + 44,
-      );
+    // active powerups
+    const active = g.activePowerupList();
+    if (active.length > 0) {
+      const parts = active
+        .map((a) => {
+          const def = POWERUPS[a.kind];
+          return `${def.name} ${a.timeLeft.toFixed(1)}s`;
+        })
+        .join("   ");
+      ctx.fillStyle = "#ffd86b";
+      ctx.fillText(parts, W - 16, barH / 2 + 8);
     }
-    void rarityColor;
+
+    // game over banner (inline minimal — main.ts shows full panel)
+    if (g.state === "gameover") {
+      ctx.fillStyle = "rgba(2,4,12,0.45)";
+      ctx.fillRect(0, 0, g.worldWidth, g.worldHeight);
+    }
   }
 }
-
-import { rarityColor } from "./upgrades";

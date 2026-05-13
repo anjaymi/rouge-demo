@@ -11,19 +11,50 @@ export interface Entity {
   alive: boolean;
 }
 
+export type WeaponId = "pistol" | "shotgun" | "burst" | "arcane";
+
+export type StarterBuffId = "hp" | "speed" | "damage" | "multishot";
+
+export interface CharacterPreset {
+  id: string;
+  displayName: string;
+  baseColor: string;
+  description: string;
+  weapon: WeaponId;
+  baseHp: number;
+  baseSpeed: number;
+  baseRadius: number;
+  baseRegen: number; // passive hp/s
+  pickupRange: number;
+}
+
+export interface PlayerConfig {
+  characterId: string;
+  nickname: string;
+  color: string;
+  starterBuff: StarterBuffId;
+}
+
 export interface Player extends Entity {
   kind: "player";
+  // identity & cosmetic
+  characterId: string;
+  nickname: string;
+  color: string;
+  // vitals
   hp: number;
   maxHp: number;
   speed: number;
   iframes: number;
   pickupRange: number;
+  // progression
   level: number;
   xp: number;
   xpToNext: number;
-  // weapon stats
+  // weapon stats (mutated by upgrades)
+  weapon: WeaponId;
   fireCooldown: number;
-  fireInterval: number; // seconds between shots
+  fireInterval: number;
   projectileSpeed: number;
   projectileDamage: number;
   projectileRadius: number;
@@ -32,12 +63,27 @@ export interface Player extends Entity {
   projectilesPerShot: number;
   spreadDeg: number;
   critChance: number;
+  critMultiplier: number;
+  ricochetChains: number;
   // economy
   xpGainMultiplier: number;
-  regen: number; // hp per second
+  regen: number;
+  // upgrade flags
+  orbiters: number; // count of damaging orbs around player
+  lifestealPct: number;
+  berserkerBonus: number; // extra damage mult while below 30% HP
+  sniperBonus: number; // extra damage when no enemy within 200px
+  luckyBonus: number; // additional powerup drop chance
 }
 
-export type EnemyKind = "grunt" | "swift" | "tank" | "shooter" | "boss";
+export type EnemyKind =
+  | "grunt"
+  | "swift"
+  | "tank"
+  | "shooter"
+  | "exploder"
+  | "summoner"
+  | "boss";
 
 export interface Enemy extends Entity {
   kind: "enemy";
@@ -49,11 +95,21 @@ export interface Enemy extends Entity {
   touchCooldown: number;
   xpValue: number;
   color: string;
+  // ranged-attack fields (shooter / boss)
   fireCooldown?: number;
   fireInterval?: number;
   projectileSpeed?: number;
   projectileDamage?: number;
-  // visual hit flash
+  // summoner fields
+  summonCooldown?: number;
+  summonInterval?: number;
+  preferredDistance?: number;
+  // exploder fields
+  fuseTime?: number; // counts down while close to player; explodes at 0
+  explodeRadius?: number;
+  explodeDamage?: number;
+  // elite variant
+  elite: boolean;
   hitFlash: number;
 }
 
@@ -66,12 +122,31 @@ export interface Projectile extends Entity {
   hitIds: Set<number>;
   color: string;
   isCrit: boolean;
+  ricochetsLeft: number;
 }
 
 export interface XpOrb extends Entity {
   kind: "xp";
   value: number;
   age: number;
+}
+
+export type PowerupKind = "vacuum" | "shield" | "frenzy" | "bomb";
+
+export interface PowerupDrop extends Entity {
+  kind: "powerup";
+  powerup: PowerupKind;
+  age: number;
+}
+
+export interface ActivePowerup {
+  kind: PowerupKind;
+  timeLeft: number;
+}
+
+export interface Orbiter {
+  /** Angular offset within the ring */
+  angle: number;
 }
 
 export interface Particle {
@@ -92,8 +167,29 @@ export interface FloatingText {
   vy: number;
 }
 
+export interface RunStats {
+  kills: number;
+  bossKills: number;
+  eliteKills: number;
+  damageDealt: number;
+  xpCollected: number;
+  powerupsCollected: number;
+  startedAt: number;
+}
+
+export interface HighScoreEntry {
+  characterId: string;
+  nickname: string;
+  level: number;
+  survivedSec: number;
+  kills: number;
+  score: number;
+  date: number; // epoch ms
+}
+
 export type GameState =
   | "menu"
+  | "characterselect"
   | "playing"
   | "paused"
   | "levelup"
